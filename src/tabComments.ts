@@ -5,10 +5,15 @@ export interface MarkerRule {
   action: CommentAction;
 }
 
-export interface CommentStyle {
+export interface OperationRule {
+  action: CommentAction;
   open: string;
+  marker: string;
   close: string;
-  markers: MarkerRule[];
+}
+
+export interface CommentStyle {
+  operations: OperationRule[];
 }
 
 export interface TabComment {
@@ -60,23 +65,18 @@ export function parseCommentFormat(format: string): CommentFormat | undefined {
     return undefined;
   }
   return {
-    open: tokens.slice(0, -2).join(" "),
-    marker: tokens[tokens.length - 2],
+    open: tokens[0],
+    marker: tokens.slice(1, -1).join(" "),
     close: tokens[tokens.length - 1],
   };
 }
 
 function splitHead(head: string, close: string): CommentFormat | undefined {
-  const splitAt = Math.max(head.lastIndexOf(" "), head.lastIndexOf("\t"));
-  if (splitAt <= 0 || !close) {
+  const tokens = head.split(/[ \t]+/).filter((token) => token.length > 0);
+  if (tokens.length < 2 || !close) {
     return undefined;
   }
-  const open = head.slice(0, splitAt).trim();
-  const marker = head.slice(splitAt + 1).trim();
-  if (!open || !marker) {
-    return undefined;
-  }
-  return { open, marker, close };
+  return { open: tokens[0], marker: tokens.slice(1).join(" "), close };
 }
 
 export function parseDelimiters(format: string): { open: string; close: string; marker?: string } | undefined {
@@ -119,18 +119,71 @@ export function normalizeMarkers(configured: unknown): MarkerRule[] {
   return rules;
 }
 
-export function resolveStyle(formatConfigured: unknown, markersConfigured: unknown): CommentStyle {
+export function resolveStyle(
+  formatConfigured: unknown,
+  markersConfigured: unknown,
+  operationsConfigured?: unknown,
+): CommentStyle {
+  const fromOperations = operationRules(operationsConfigured);
+  if (fromOperations.length > 0) {
+    return { operations: fromOperations };
+  }
   const fallback = commentFormat(undefined);
   const delimiters = typeof formatConfigured === "string" ? parseDelimiters(formatConfigured) : undefined;
   const configured = normalizeMarkers(markersConfigured);
   const markers = configured.length > 0
     ? configured
     : [{ marker: delimiters?.marker ?? fallback.marker, action: "uncomment" as const }];
+  const open = delimiters?.open ?? fallback.open;
+  const close = delimiters?.close ?? fallback.close;
   return {
-    open: delimiters?.open ?? fallback.open,
-    close: delimiters?.close ?? fallback.close,
-    markers: [...markers].sort((a, b) => b.marker.length - a.marker.length),
+    operations: markers.map((rule) => ({ action: rule.action, open, marker: rule.marker, close })),
   };
+}
+
+function operationFormats(value: unknown): CommentFormat[] {
+  const parsed: CommentFormat[] = [];
+  const seen = new Set<string>();
+  for (const format of formatStrings(value)) {
+    const rule = parseCommentFormat(format);
+    if (!rule) {
+      continue;
+    }
+    const key = `${rule.open}\0${rule.marker}\0${rule.close}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    parsed.push(rule);
+  }
+  return parsed;
+}
+
+function formatStrings(value: unknown): string[] {
+  if (typeof value === "string") {
+    return [value];
+  }
+  if (Array.isArray(value)) {
+    return value.filter((item): item is string => typeof item === "string");
+  }
+  if (!value || typeof value !== "object") {
+    return [];
+  }
+  return formatStrings((value as { format?: unknown }).format);
+}
+
+export function operationRules(configured: unknown): OperationRule[] {
+  if (!configured || typeof configured !== "object" || Array.isArray(configured)) {
+    return [];
+  }
+  const record = configured as Record<string, unknown>;
+  const rules: OperationRule[] = [];
+  for (const action of ["delete", "uncomment"] as const) {
+    for (const parsed of operationFormats(record[action])) {
+      rules.push({ action, ...parsed });
+    }
+  }
+  return rules;
 }
 
 function markerSource(marker: string): string {
@@ -139,8 +192,9 @@ function markerSource(marker: string): string {
 }
 
 export function commentSearchSource(style: CommentStyle): string {
-  const markers = style.markers.map((rule) => markerSource(rule.marker)).join("|");
-  return `${escapeRegExp(style.open)}[ \\t]*(?:${markers})`;
+  return style.operations
+    .map((operation) => `${escapeRegExp(operation.open)}[ \\t]*${markerSource(operation.marker)}`)
+    .join("|");
 }
 
 function escapeRegExp(value: string): string {
@@ -148,33 +202,36 @@ function escapeRegExp(value: string): string {
 }
 
 export function findTabComments(text: string, style: CommentStyle = resolveStyle(undefined, undefined)): TabComment[] {
-  const comments: TabComment[] = [];
-  const markers = style.markers.map((rule) => markerSource(rule.marker)).join("|");
-  const re = new RegExp(
-    `${escapeRegExp(style.open)}[ \\t]*(${markers})([\\s\\S]*?)${escapeRegExp(style.close)}`,
-    "g",
-  );
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(text))) {
-    const raw = match[0];
-    const marker = match[1] ?? "";
-    const rule = style.markers.find((item) => item.marker === marker);
-    if (!rule) {
+  const found: TabComment[] = [];
+  for (const operation of style.operations) {
+    const re = new RegExp(
+      `${escapeRegExp(operation.open)}[ \\t]*${markerSource(operation.marker)}([\\s\\S]*?)${escapeRegExp(operation.close)}`,
+      "g",
+    );
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(text))) {
+      const raw = match[0];
+      found.push({
+        start: match.index,
+        end: match.index + raw.length,
+        body: match[1] ?? "",
+        marker: operation.marker,
+        action: operation.action,
+      });
       if (match.index === re.lastIndex) {
         re.lastIndex += 1;
       }
+    }
+  }
+  found.sort((a, b) => a.start - b.start || b.marker.length - a.marker.length || b.end - a.end);
+  const comments: TabComment[] = [];
+  let occupiedUntil = -1;
+  for (const comment of found) {
+    if (comment.start < occupiedUntil) {
       continue;
     }
-    comments.push({
-      start: match.index,
-      end: match.index + raw.length,
-      body: match[2] ?? "",
-      marker,
-      action: rule.action,
-    });
-    if (match.index === re.lastIndex) {
-      re.lastIndex += 1;
-    }
+    comments.push(comment);
+    occupiedUntil = comment.end;
   }
   return comments;
 }

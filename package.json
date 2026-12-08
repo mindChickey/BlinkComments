@@ -32,38 +32,35 @@
     "configuration": {
       "title": "Blink Comments",
       "properties": {
-        "blinkComments.format": {
-          "type": "string",
-          "default": "/* @blink */",
+        "blinkComments.operations": {
+          "type": "object",
           "scope": "resource",
-          "markdownDescription": "块注释的开头和结尾。默认 `/* @blink */`。配置了 `blinkComments.markers` 后，这里的标记不再使用，只保留开头和结尾。也可以写成 `/* ... */`。"
-        },
-        "blinkComments.markers": {
-          "type": "array",
-          "scope": "resource",
-          "default": [
-            { "marker": "@blink", "action": "uncomment" },
-            { "marker": "@blink delete", "action": "delete" }
-          ],
-          "items": {
-            "type": "object",
-            "required": ["marker", "action"],
-            "properties": {
-              "marker": {
-                "type": "string",
-                "description": "注释开头后的标记，例如 @blink 或 @blink delete。"
+          "default": {
+            "uncomment": [
+              "/* @blink */"
+            ],
+            "delete": [
+              "/* @blink delete */"
+            ]
+          },
+          "properties": {
+            "uncomment": {
+              "type": "array",
+              "items": {
+                "type": "string"
               },
-              "action": {
-                "type": "string",
-                "enum": ["uncomment", "delete"],
-                "enumDescriptions": [
-                  "解除注释：去掉注释定界符和标记，留下正文。",
-                  "删除整段注释。"
-                ]
-              }
+              "markdownDescription": "解除注释要匹配的格式，可写多个。每一项去掉开头、标记和结尾，留下正文。例如 `/* @blink */` 或 `/* @blink ... */`。"
+            },
+            "delete": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "markdownDescription": "删除整段注释要匹配的格式，可写多个。例如 `/* @blink delete */`。"
             }
           },
-          "markdownDescription": "同一快捷键按标记执行不同动作。`uncomment` 解除注释，`delete` 删除整段注释。更长的标记优先，因此 `@blink delete` 不会被当成 `@blink`。"
+          "additionalProperties": false,
+          "markdownDescription": "分别配置解除注释和删除整段注释，每种操作可以写多个格式。同一快捷键按匹配到的格式执行对应操作。`@blink delete` 不会被当成 `@blink`。"
         },
         "blinkComments.exclude": {
           "type": "object",

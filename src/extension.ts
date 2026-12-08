@@ -217,12 +217,22 @@ function rgArgs(patterns: readonly string[], style: CommentStyle): string[] {
 
 function styleFor(scope: vscode.Uri): CommentStyle {
   const config = vscode.workspace.getConfiguration("blinkComments", scope);
-  return resolveStyle(config.get("format"), config.get("markers"));
+  const operations = config.inspect("operations");
+  const markers = config.inspect("markers");
+  const operationsCustom = operations?.workspaceFolderValue ?? operations?.workspaceValue ?? operations?.globalValue;
+  const markersCustom = markers?.workspaceFolderValue ?? markers?.workspaceValue ?? markers?.globalValue;
+  if (operationsCustom !== undefined) {
+    return resolveStyle(undefined, undefined, operationsCustom);
+  }
+  if (markersCustom !== undefined) {
+    return resolveStyle(config.get("format"), markersCustom);
+  }
+  return resolveStyle(config.get("format"), undefined, config.get("operations"));
 }
 
 function missingCommentMessage(style: CommentStyle): string {
-  const markers = style.markers.map((rule) => rule.marker).join(", ");
-  return `No ${style.open} ${markers} ${style.close} comment found`;
+  const patterns = style.operations.map((operation) => `${operation.open} ${operation.marker} ${operation.close}`);
+  return `No ${patterns.join(" or ")} comment found`;
 }
 
 function excludePatterns(folder: vscode.WorkspaceFolder): string[] {
