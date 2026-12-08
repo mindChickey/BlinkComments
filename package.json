@@ -1,0 +1,59 @@
+{
+  "name": "blink-comments",
+  "displayName": "Blink Comments",
+  "description": "Uncomment the current /* @tab */ block, or jump to the next one in the file or project.",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:blinkComments.nextOrUncomment"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "blinkComments.nextOrUncomment",
+        "title": "Blink Comments: Uncomment or Go to Next @tab"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "blinkComments.nextOrUncomment",
+        "key": "alt+.",
+        "when": "editorTextFocus"
+      }
+    ],
+    "configuration": {
+      "title": "Blink Comments",
+      "properties": {
+        "blinkComments.exclude": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "default": {
+            "**/node_modules/**": true,
+            "**/.git/**": true
+          },
+          "scope": "resource",
+          "markdownDescription": "跳到项目里下一个 `/* @tab */` 时跳过的文件和目录。键是 glob，值为 `true` 时排除。不含 `/` 和通配符的名字匹配任意位置的同名文件或目录，例如 `\"dist\": true`、`\"*.min.js\": true`。"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}
