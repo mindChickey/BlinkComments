@@ -4,6 +4,8 @@ import * as path from "path";
 import * as vscode from "vscode";
 import {
   commentAtOffset,
+  commentFormat,
+  commentSearchSource,
   enabledExcludePatterns,
   excludeGlobs,
   findTabComments,
@@ -12,6 +14,7 @@ import {
   normalizeDocumentText,
   parseRgFiles,
   replacementFor,
+  type CommentFormat,
   type FileComments,
   type TabComment,
 } from "./tabComments";
@@ -42,8 +45,9 @@ async function uncommentOrJump(): Promise<void> {
   }
 
   const document = editor.document;
+  const format = commentFormatFor(document.uri);
   const cursor = document.offsetAt(editor.selection.active);
-  const comments = findTabComments(document.getText());
+  const comments = findTabComments(document.getText(), format);
   const inside = commentAtOffset(comments, cursor);
   if (inside) {
     const text = document.getText();
@@ -66,7 +70,7 @@ async function uncommentOrJump(): Promise<void> {
   if (!inProject) {
     const first = comments[0];
     if (!first) {
-      void vscode.window.showInformationMessage("No @tab block comment found");
+      void vscode.window.showInformationMessage(missingCommentMessage(format));
       return;
     }
     selectComment(editor, document, first);
@@ -78,7 +82,7 @@ async function uncommentOrJump(): Promise<void> {
   const files: FileComments[] = [{ rel: currentRel, comments }, ...others];
   const next = locateNext(currentRel, cursor, files);
   if (!next) {
-    void vscode.window.showInformationMessage("No @tab block comment found");
+    void vscode.window.showInformationMessage(missingCommentMessage(format));
     return;
   }
   if (next.rel === currentRel) {
@@ -88,7 +92,7 @@ async function uncommentOrJump(): Promise<void> {
 
   const uri = others.find((file) => file.rel === next.rel)?.uri;
   if (!uri) {
-    void vscode.window.showInformationMessage("No @tab block comment found");
+    void vscode.window.showInformationMessage(missingCommentMessage(format));
     return;
   }
   await revealComment(uri, next.comment);
@@ -113,7 +117,7 @@ async function commentsInOtherFiles(current: vscode.Uri): Promise<FileWithUri[]>
     if (text === undefined) {
       continue;
     }
-    const comments = findTabComments(text);
+    const comments = findTabComments(text, commentFormatFor(uri));
     if (comments.length === 0) {
       continue;
     }
@@ -165,7 +169,8 @@ async function ripgrepUris(folders: readonly vscode.WorkspaceFolder[]): Promise<
   const uris: vscode.Uri[] = [];
   for (const folder of folders) {
     const patterns = excludePatterns(folder);
-    const stdout = await runRg(folder.uri.fsPath, patterns);
+    const format = commentFormatFor(folder.uri);
+    const stdout = await runRg(folder.uri.fsPath, patterns, format);
     if (stdout === undefined) {
       return undefined;
     }
@@ -179,11 +184,11 @@ async function ripgrepUris(folders: readonly vscode.WorkspaceFolder[]): Promise<
   return uris;
 }
 
-function runRg(cwd: string, patterns: readonly string[]): Promise<string | undefined> {
+function runRg(cwd: string, patterns: readonly string[], format: CommentFormat): Promise<string | undefined> {
   return new Promise((resolve) => {
     execFile(
       rgCommand(),
-      rgArgs(patterns),
+      rgArgs(patterns, format),
       { cwd, maxBuffer: 32 * 1024 * 1024, encoding: "utf8" },
       (error, stdout) => {
         if (!error) {
@@ -201,13 +206,21 @@ function runRg(cwd: string, patterns: readonly string[]): Promise<string | undef
   });
 }
 
-function rgArgs(patterns: readonly string[]): string[] {
+function rgArgs(patterns: readonly string[], format: CommentFormat): string[] {
   const args = ["-n", "--no-heading", "--color", "never"];
   for (const glob of excludeGlobs(patterns)) {
     args.push("-g", `!${glob}`);
   }
-  args.push("-e", "/\\*[ \\t]*@tab\\b", ".");
+  args.push("-e", commentSearchSource(format), ".");
   return args;
+}
+
+function commentFormatFor(scope: vscode.Uri): CommentFormat {
+  return commentFormat(vscode.workspace.getConfiguration("blinkComments", scope).get("format"));
+}
+
+function missingCommentMessage(format: CommentFormat): string {
+  return `No ${format.open} ${format.marker} ${format.close} comment found`;
 }
 
 function excludePatterns(folder: vscode.WorkspaceFolder): string[] {

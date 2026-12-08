@@ -15,11 +15,67 @@ export interface Replacement {
   text: string;
 }
 
-const commentPattern = /\/\*[ \t]*@tab\b([\s\S]*?)\*\//g;
+export interface CommentFormat {
+  open: string;
+  marker: string;
+  close: string;
+}
 
-export function findTabComments(text: string): TabComment[] {
+export const DEFAULT_COMMENT_FORMAT = "/* @blink */";
+
+export function commentFormat(configured: unknown): CommentFormat {
+  const parsed = typeof configured === "string" ? parseCommentFormat(configured) : undefined;
+  return parsed ?? parseCommentFormat(DEFAULT_COMMENT_FORMAT)!;
+}
+
+export function parseCommentFormat(format: string): CommentFormat | undefined {
+  const trimmed = format.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const ellipsis = trimmed.indexOf("...");
+  if (ellipsis !== -1) {
+    if (trimmed.indexOf("...", ellipsis + 3) !== -1) {
+      return undefined;
+    }
+    return splitHead(trimmed.slice(0, ellipsis).trim(), trimmed.slice(ellipsis + 3).trim());
+  }
+  const tokens = trimmed.split(/[ \t]+/).filter((token) => token.length > 0);
+  if (tokens.length < 3) {
+    return undefined;
+  }
+  return {
+    open: tokens.slice(0, -2).join(" "),
+    marker: tokens[tokens.length - 2],
+    close: tokens[tokens.length - 1],
+  };
+}
+
+function splitHead(head: string, close: string): CommentFormat | undefined {
+  const splitAt = Math.max(head.lastIndexOf(" "), head.lastIndexOf("\t"));
+  if (splitAt <= 0 || !close) {
+    return undefined;
+  }
+  const open = head.slice(0, splitAt).trim();
+  const marker = head.slice(splitAt + 1).trim();
+  if (!open || !marker) {
+    return undefined;
+  }
+  return { open, marker, close };
+}
+
+export function commentSearchSource(format: CommentFormat): string {
+  const boundary = /\w$/.test(format.marker) ? "\\b" : "";
+  return `${escapeRegExp(format.open)}[ \\t]*${escapeRegExp(format.marker)}${boundary}`;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&");
+}
+
+export function findTabComments(text: string, format: CommentFormat = commentFormat(undefined)): TabComment[] {
   const comments: TabComment[] = [];
-  const re = new RegExp(commentPattern.source, "g");
+  const re = new RegExp(`${commentSearchSource(format)}([\\s\\S]*?)${escapeRegExp(format.close)}`, "g");
   let match: RegExpExecArray | null;
   while ((match = re.exec(text))) {
     const raw = match[0];
