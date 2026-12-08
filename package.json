@@ -19,7 +19,7 @@
     "commands": [
       {
         "command": "blinkComments.nextOrUncomment",
-        "title": "Blink Comments: Uncomment or Go to Next"
+        "title": "Blink Comments: Apply Marker or Go to Next"
       }
     ],
     "keybindings": [
@@ -36,7 +36,34 @@
           "type": "string",
           "default": "/* @blink */",
           "scope": "resource",
-          "markdownDescription": "要识别的块注释格式。写成 `开头 标记 结尾`，例如 `/* @blink */` 或 `<!-- note -->`。也可以用 `...` 表示正文，例如 `/* @blink ... */`。"
+          "markdownDescription": "块注释的开头和结尾。默认 `/* @blink */`。配置了 `blinkComments.markers` 后，这里的标记不再使用，只保留开头和结尾。也可以写成 `/* ... */`。"
+        },
+        "blinkComments.markers": {
+          "type": "array",
+          "scope": "resource",
+          "default": [
+            { "marker": "@blink", "action": "uncomment" },
+            { "marker": "@blink delete", "action": "delete" }
+          ],
+          "items": {
+            "type": "object",
+            "required": ["marker", "action"],
+            "properties": {
+              "marker": {
+                "type": "string",
+                "description": "注释开头后的标记，例如 @blink 或 @blink delete。"
+              },
+              "action": {
+                "type": "string",
+                "enum": ["uncomment", "delete"],
+                "enumDescriptions": [
+                  "解除注释：去掉注释定界符和标记，留下正文。",
+                  "删除整段注释。"
+                ]
+              }
+            }
+          },
+          "markdownDescription": "同一快捷键按标记执行不同动作。`uncomment` 解除注释，`delete` 删除整段注释。更长的标记优先，因此 `@blink delete` 不会被当成 `@blink`。"
         },
         "blinkComments.exclude": {
           "type": "object",

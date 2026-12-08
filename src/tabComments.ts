@@ -1,7 +1,22 @@
+export type CommentAction = "uncomment" | "delete";
+
+export interface MarkerRule {
+  marker: string;
+  action: CommentAction;
+}
+
+export interface CommentStyle {
+  open: string;
+  close: string;
+  markers: MarkerRule[];
+}
+
 export interface TabComment {
   start: number;
   end: number;
   body: string;
+  marker: string;
+  action: CommentAction;
 }
 
 export interface FileComments {
@@ -64,25 +79,98 @@ function splitHead(head: string, close: string): CommentFormat | undefined {
   return { open, marker, close };
 }
 
-export function commentSearchSource(format: CommentFormat): string {
-  const boundary = /\w$/.test(format.marker) ? "\\b" : "";
-  return `${escapeRegExp(format.open)}[ \\t]*${escapeRegExp(format.marker)}${boundary}`;
+export function parseDelimiters(format: string): { open: string; close: string; marker?: string } | undefined {
+  const withMarker = parseCommentFormat(format);
+  if (withMarker) {
+    return withMarker;
+  }
+  const trimmed = format.trim();
+  const ellipsis = trimmed.indexOf("...");
+  if (ellipsis === -1 || trimmed.indexOf("...", ellipsis + 3) !== -1) {
+    return undefined;
+  }
+  const open = trimmed.slice(0, ellipsis).trim();
+  const close = trimmed.slice(ellipsis + 3).trim();
+  if (!open || !close) {
+    return undefined;
+  }
+  return { open, close };
+}
+
+export function normalizeMarkers(configured: unknown): MarkerRule[] {
+  if (!Array.isArray(configured)) {
+    return [];
+  }
+  const rules: MarkerRule[] = [];
+  const seen = new Set<string>();
+  for (const item of configured) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    const record = item as { marker?: unknown; action?: unknown };
+    const marker = typeof record.marker === "string" ? record.marker.trim() : "";
+    const action = record.action;
+    if (!marker || seen.has(marker) || (action !== "uncomment" && action !== "delete")) {
+      continue;
+    }
+    seen.add(marker);
+    rules.push({ marker, action });
+  }
+  return rules;
+}
+
+export function resolveStyle(formatConfigured: unknown, markersConfigured: unknown): CommentStyle {
+  const fallback = commentFormat(undefined);
+  const delimiters = typeof formatConfigured === "string" ? parseDelimiters(formatConfigured) : undefined;
+  const configured = normalizeMarkers(markersConfigured);
+  const markers = configured.length > 0
+    ? configured
+    : [{ marker: delimiters?.marker ?? fallback.marker, action: "uncomment" as const }];
+  return {
+    open: delimiters?.open ?? fallback.open,
+    close: delimiters?.close ?? fallback.close,
+    markers: [...markers].sort((a, b) => b.marker.length - a.marker.length),
+  };
+}
+
+function markerSource(marker: string): string {
+  const boundary = /\w$/.test(marker) ? "\\b" : "";
+  return `${escapeRegExp(marker)}${boundary}`;
+}
+
+export function commentSearchSource(style: CommentStyle): string {
+  const markers = style.markers.map((rule) => markerSource(rule.marker)).join("|");
+  return `${escapeRegExp(style.open)}[ \\t]*(?:${markers})`;
 }
 
 function escapeRegExp(value: string): string {
   return value.replace(/[|\\{}()[\]^$+*?.]/g, "\\$&");
 }
 
-export function findTabComments(text: string, format: CommentFormat = commentFormat(undefined)): TabComment[] {
+export function findTabComments(text: string, style: CommentStyle = resolveStyle(undefined, undefined)): TabComment[] {
   const comments: TabComment[] = [];
-  const re = new RegExp(`${commentSearchSource(format)}([\\s\\S]*?)${escapeRegExp(format.close)}`, "g");
+  const markers = style.markers.map((rule) => markerSource(rule.marker)).join("|");
+  const re = new RegExp(
+    `${escapeRegExp(style.open)}[ \\t]*(${markers})([\\s\\S]*?)${escapeRegExp(style.close)}`,
+    "g",
+  );
   let match: RegExpExecArray | null;
   while ((match = re.exec(text))) {
     const raw = match[0];
+    const marker = match[1] ?? "";
+    const rule = style.markers.find((item) => item.marker === marker);
+    if (!rule) {
+      if (match.index === re.lastIndex) {
+        re.lastIndex += 1;
+      }
+      continue;
+    }
     comments.push({
       start: match.index,
       end: match.index + raw.length,
-      body: match[1] ?? "",
+      body: match[2] ?? "",
+      marker,
+      action: rule.action,
     });
     if (match.index === re.lastIndex) {
       re.lastIndex += 1;
@@ -124,6 +212,29 @@ export function replacementFor(text: string, comment: TabComment): Replacement {
     body = body.replace(/\r?\n$/, "");
   }
   return { start, end: comment.end, text: body };
+}
+
+export function deletionFor(text: string, comment: TabComment): Replacement {
+  let start = comment.start;
+  let end = comment.end;
+  if (closerIsLastOnLine(text, end)) {
+    const from = start === 0 ? -1 : start - 1;
+    const lineStart = from < 0 ? 0 : text.lastIndexOf("\n", from) + 1;
+    const before = text.slice(lineStart, start);
+    if (/^[ \t]*$/.test(before)) {
+      start = lineStart;
+    }
+    if (text.startsWith("\r\n", end)) {
+      end += 2;
+    } else if (text[end] === "\n" || text[end] === "\r") {
+      end += 1;
+    }
+  }
+  return { start, end, text: "" };
+}
+
+export function editFor(text: string, comment: TabComment): Replacement {
+  return comment.action === "delete" ? deletionFor(text, comment) : replacementFor(text, comment);
 }
 
 function closerIsLastOnLine(text: string, commentEnd: number): boolean {
